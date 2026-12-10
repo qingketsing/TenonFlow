@@ -9,6 +9,7 @@
 ├── api.go                  # 对外入口：注册能力、创建执行器、运行 DAG
 ├── example_test.go         # 根包的可执行 Go 示例
 ├── contract/               # Handler、Node、Graph 和运行结果
+├── adapters/juicefs/enterprise/  # JuiceFS 商业版的接入接口、注册入口和任务
 ├── internal/dag/           # 图校验、执行计划、并发调度
 ├── examples/checkfile/     # 接入方如何实现和测试一个 Handler
 ├── tests/                  # 从公共接口验证整个执行流程
@@ -20,6 +21,7 @@
 
 - **运行一张图**时，用根包注册能力，给每个节点指定任务名、输入和前置节点，运行后按节点 ID 读取结果。[四节点示例](example_test.go)
 - **接入新能力**时，实现 `Handler` 签名，独立测试它的输入、输出和错误。[任务契约](docs/任务接入契约.md) · [公共类型](contract/contract.go)
+- **接入 JuiceFS 商业版**时，从 `enterprise.go` 选择文件系统开通或消费端挂载的注册入口。[适配器说明](adapters/juicefs/enterprise/README.md) · [接入接口](adapters/juicefs/enterprise/enterprise.go)
 - **修改调度行为**时，按图校验、执行循环、集成测试的顺序阅读。集成测试覆盖依赖推进、失败隔离和取消。[图校验](internal/dag/plan.go) · [执行循环](internal/dag/executor.go) · [集成测试](tests/dag_test.go) · [DAG 设计](docs/DAG执行器落地方案.md)
 
 ## 并发名额

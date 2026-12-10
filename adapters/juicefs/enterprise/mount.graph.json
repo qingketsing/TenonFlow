@@ -1,0 +1,21 @@
+{
+  "nodes": [
+    {
+      "id": "mount-models-on-worker-a",
+      "task": "juicefs.enterprise.mount.ensure",
+      "input": {
+        "filesystem": "demo-models",
+        "storageClassName": "demo-juicefs-ee",
+        "target": {
+          "clusterRef": "demo-cluster",
+          "nodeName": "worker-a",
+          "namespace": "inference",
+          "podName": "model-consumer",
+          "containerName": "runtime",
+          "pvcName": "models",
+          "mountPath": "/models"
+        }
+      }
+    }
+  ]
+}
