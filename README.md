@@ -10,8 +10,11 @@
 ├── example_test.go         # 根包的可执行 Go 示例
 ├── contract/               # Handler、Node、Graph 和运行结果
 ├── adapters/juicefs/enterprise/  # JuiceFS 商业版的接入接口、注册入口和任务
+├── adapters/prometheus/    # Exporter 抓取目标挂接和样本验收
+├── adapters/grafana/       # 数据源及仪表盘挂接和验收
 ├── internal/dag/           # 图校验、执行计划、并发调度
 ├── examples/checkfile/     # 接入方如何实现和测试一个 Handler
+├── examples/monitoring/    # 三路指标接入 Grafana 的 DAG 与面板模板
 ├── tests/                  # 从公共接口验证整个执行流程
 ├── docs/                   # 任务契约和 DAG 设计
 └── go.mod
@@ -22,6 +25,7 @@
 - **运行一张图**时，用根包注册能力，给每个节点指定任务名、输入和前置节点，运行后按节点 ID 读取结果。[四节点示例](example_test.go)
 - **接入新能力**时，实现 `Handler` 签名，独立测试它的输入、输出和错误。[任务契约](docs/任务接入契约.md) · [公共类型](contract/contract.go)
 - **接入 JuiceFS 商业版**时，从 `enterprise.go` 选择文件系统开通或消费端挂载的注册入口。[适配器说明](adapters/juicefs/enterprise/README.md) · [接入接口](adapters/juicefs/enterprise/enterprise.go)
+- **接入监控**时，分别注册 Prometheus 抓取、Grafana 数据源和仪表盘能力，按节点验收 DCGM、NVMe 和主机指标。[监控节点与接入示例](examples/monitoring/README.md)
 - **修改调度行为**时，按图校验、执行循环、集成测试的顺序阅读。集成测试覆盖依赖推进、失败隔离和取消。[图校验](internal/dag/plan.go) · [执行循环](internal/dag/executor.go) · [集成测试](tests/dag_test.go) · [DAG 设计](docs/DAG执行器落地方案.md)
 
 ## 并发名额

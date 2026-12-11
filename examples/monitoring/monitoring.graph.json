@@ -1,0 +1,104 @@
+{
+  "nodes": [
+    {
+      "id": "scrape-dcgm",
+      "task": "prometheus.scrape.ensure",
+      "input": {
+        "target": {
+          "prometheusRef": "demo-prom",
+          "clusterRef": "demo-cluster",
+          "nodeName": "worker-a",
+          "exporter": "dcgm",
+          "job": "dcgm-exporter",
+          "instance": "worker-a:9400"
+        },
+        "matchLabels": {
+          "cluster": "demo-cluster",
+          "node": "worker-a"
+        },
+        "metrics": [
+          "DCGM_FI_DEV_GPU_UTIL"
+        ],
+        "maxAgeSeconds": 120
+      }
+    },
+    {
+      "id": "scrape-nvme",
+      "task": "prometheus.scrape.ensure",
+      "input": {
+        "target": {
+          "prometheusRef": "demo-prom",
+          "clusterRef": "demo-cluster",
+          "nodeName": "worker-a",
+          "exporter": "nvme",
+          "job": "nvme-exporter",
+          "instance": "worker-a:9998"
+        },
+        "matchLabels": {
+          "cluster": "demo-cluster",
+          "node": "worker-a"
+        },
+        "metrics": [
+          "nvme_temperature"
+        ],
+        "maxAgeSeconds": 120
+      }
+    },
+    {
+      "id": "scrape-node",
+      "task": "prometheus.scrape.ensure",
+      "input": {
+        "target": {
+          "prometheusRef": "demo-prom",
+          "clusterRef": "demo-cluster",
+          "nodeName": "worker-a",
+          "exporter": "node",
+          "job": "node-exporter",
+          "instance": "worker-a:9100"
+        },
+        "matchLabels": {
+          "cluster": "demo-cluster",
+          "node": "worker-a"
+        },
+        "metrics": [
+          "node_memory_MemAvailable_bytes"
+        ],
+        "maxAgeSeconds": 120
+      }
+    },
+    {
+      "id": "bind-datasource",
+      "task": "grafana.datasource.ensure",
+      "input": {
+        "grafanaRef": "demo-grafana",
+        "dataSourceUID": "metrics-primary",
+        "prometheusRef": "demo-prom"
+      }
+    },
+    {
+      "id": "attach-dashboard",
+      "task": "grafana.dashboard.ensure",
+      "needs": [
+        "bind-datasource",
+        "scrape-dcgm",
+        "scrape-nvme",
+        "scrape-node"
+      ],
+      "input": {
+        "target": {
+          "grafanaRef": "demo-grafana",
+          "dashboardUID": "worker-metrics",
+          "templateRef": "worker-metrics-v1",
+          "dataSourceUID": "metrics-primary",
+          "clusterRef": "demo-cluster",
+          "nodeName": "worker-a"
+        },
+        "panelIDs": [
+          1,
+          2,
+          3
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "uid": "worker-metrics",
+  "title": "Worker metrics",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "cluster",
+        "type": "textbox",
+        "query": "demo-cluster",
+        "current": {
+          "text": "demo-cluster",
+          "value": "demo-cluster"
+        }
+      },
+      {
+        "name": "node",
+        "type": "textbox",
+        "query": "worker-a",
+        "current": {
+          "text": "worker-a",
+          "value": "worker-a"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "GPU utilization (%)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics-primary"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics-primary"
+          },
+          "expr": "DCGM_FI_DEV_GPU_UTIL{job=\"dcgm-exporter\",cluster=\"$cluster\",node=\"$node\"}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "NVMe temperature (K)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics-primary"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics-primary"
+          },
+          "expr": "nvme_temperature{job=\"nvme-exporter\",cluster=\"$cluster\",node=\"$node\"}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Available host memory",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics-primary"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics-primary"
+          },
+          "expr": "node_memory_MemAvailable_bytes{job=\"node-exporter\",cluster=\"$cluster\",node=\"$node\"}"
+        }
+      ]
+    }
+  ]
+}
