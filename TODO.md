@@ -1,6 +1,67 @@
 # TenonFlow 开发清单
 
-## 1. Node Timing 与 Report 优化 · V3 已完成
+**当前目标**是在 [JuiceFS 九节点图](adapters/juicefs/enterprise/data-ready.graph.json) 的 `publish` 节点验证一件事。提交 Groups Copy 后，即使执行方失联，TenonFlow 也能独立核对数据是否正式发布，避免误放行或重复复制。
+
+## 1. 先验证 Groups Copy 的执行与验收
+
+第一步只用本地模拟环境。沿用 [RegisterGroupsCopy](adapters/juicefs/enterprise/enterprise.go) 和 [GroupsCopyRequest / GroupsCopyEvidence](adapters/juicefs/enterprise/publication.go)，保持 DAG、Handler、JSON 和 Report 不变。
+
+- [ ] 写一个可控制成功、报错和超时的模拟执行方。另用独立的 HTTP 测试服务模拟平台查单，分开保存执行回执与实际发布状态。
+- [ ] 在接入回调中先查单。限定租户与权限范围，用 `sourceRef`、`destinationRef` 和冻结的 `manifestRef` 找到已发布或进行中的任务，不依赖 Agent 返回的运行 ID。
+- [ ] 仅在确认不存在且平台支持幂等创建时提交。提交后即使丢失回执，也只复查原任务。没有可靠证据时阻止下游运行。
+- [ ] 将独立查询取得的候选证据交给现有 `verify`，核对作业 ID、发布阶段、源、目标和清单。执行方的自述只用于诊断。
+- [ ] 将以下场景写成表驱动测试，断言提交次数、节点终态和两个下游读回节点是否启动。通过后再确定公共接口。
+
+| 必测场景 | 通过条件 |
+| --- | --- |
+| 已有同版本正式发布 | 重新验收，提交 0 次 |
+| 同版本正在复制 | 等待原单，提交 0 次 |
+| 执行方声称成功，实际未发布、仅暂存或只复制了一部分 | 不放行读回，不盲目重发 |
+| 执行方报错或失联，平台已确认正式发布 | 保留诊断信息，证据通过验收后放行 |
+| 执行方超时，复制仍在继续 | 在总期限内复查，超期仍无法确认时返回错误 |
+| 源、正式位置或冻结清单不符 | 拒绝验收，阻塞两个读回节点 |
+| 平台查询超时、拒绝访问或返回不完整证据 | 状态未知，禁止按“不存在”提交 |
+| 两张图同时提交同一份数据 | 验证平台用同一个幂等键仅创建一笔业务作业 |
+| 用户取消整张图 | 停止本地等待和派发，明确远端作业可能仍在运行 |
+
+## 2. 根据验证结果确定最小接口
+
+- [ ] 确定 `Execute` 的请求、诊断回执和错误语义。提交、查询运行记录、Watch 和远端取消留给具体后端。
+- [ ] 确定 `Observe` 如何按业务需求返回状态和可信证据。区分 `Unknown`、`Absent`、`Pending`、`Satisfied`、`Rejected`，这些状态仅供适配器决策。
+- [ ] 复用各适配器的 `verify` 作为最终判断。执行方不能修改冻结清单、验收阈值或观测结果。
+- [ ] 区分单次执行超时、整体等待期限和用户取消。支持通知时阻塞等待再查证，否则使用可取消的定时器和有上限的退避。
+- [ ] 验证长时间等待时的查询频率、CPU、goroutine 数和并发名额占用。等待期间 Handler 仍占用名额。
+
+## 3. 接入一条真实执行路径
+
+- [ ] 确认目标平台支持无运行 ID 查单、原子幂等创建和独立只读查询。若能力不足，记录限制，禁止自动重发结果未知的任务。
+- [ ] 在已有业务平台与本地 Agent CLI 中选一种执行方式，配合独立 HTTP Observer 验证发布。平台凭据、私有接口与部署逻辑保留在接入方。
+- [ ] 在授权测试环境重跑第 1 阶段的故障场景，核对平台实际作业数、发布记录和 DAG 报告。
+- [ ] 有远程调度或结构化交互需求时，再分别评估 Multica、ACP。保持 Go 库可独立使用。
+
+## 4. 扩展到其他任务
+
+- [ ] 挂载与预热按目标状态复核。解决实际消费 Pod UID 如何传给读回任务的问题，覆盖 Pod 被替换的情况。
+- [ ] 连通性、吞吐和四项读回明确本次测量范围及证据有效期。缓存覆盖与读回零回源分别验收。
+- [ ] 为 Prometheus、Grafana 验证独立回读路径，沿用现有样本和面板验收条件。
+- [ ] 收到推理需求清单后，再定义镜像拉取、服务启动、就绪检查及报告契约。
+
+## 文档计划
+
+- [ ] 第一个 Groups Copy 示例通过后，在 `docs/` 补充执行与验收的时序图，说明执行方失联、超时和取消时的行为。
+- [ ] 接口确定后，补充任务注册、接入外部平台、读取运行报告的指南。可参考[早期任务契约](archive/任务接入契约.md)和[执行器设计稿](archive/DAG执行器落地方案.md)。
+
+## 暂缓
+
+继续直接声明 DAG。出现具体需求后再评估 Delivery Plan、Graph Builder 和 Node Timing V4。取得真实交付数据后再规划 SLO 调度和跨区域选址。当前范围不含自研 Agent Harness、常驻控制器、分布式队列或独立验收服务。
+
+## 已完成
+
+- [x] [DAG 执行器](internal/dag/executor.go) 支持图校验、按依赖并发、用户并发策略、失败隔离和取消。
+- [x] [JuiceFS 商业版](adapters/juicefs/enterprise/README.md) 已提供任务契约、九节点数据就绪图与模拟验收。
+- [x] [Prometheus 与 Grafana](examples/monitoring/README.md) 已提供独立适配器、五节点监控图与仪表盘模板。
+
+### Node Timing 与 Report 优化 · V3
 
 每次真正进入 Handler，执行器只在入口和退出时各读一次时钟。任务等待复制或预热期间，计时逻辑不运行。
 
@@ -8,7 +69,10 @@
 - [x] 在 [internal/dag/executor.go](internal/dag/executor.go) 复用任务 goroutine、`completion` 和 `done`，每个已派发的任务只发一次完成事件。
 - [x] 每个节点只写一次终态。去掉 `Waiting`、`Ready`、`Running` 的中间写入，保留公开状态常量。
 - [x] 验证依赖顺序、并发准入、重复运行、取消、异常退出和未执行节点的零值。
-- [x] 通过全仓库竞态测试和静态检查，完成三版性能对照。V4 留到第 2 阶段评估。
+- [x] 通过全仓库竞态测试和静态检查，完成三版性能对照。
+
+<details>
+<summary>查看计时语义、性能对照与复验命令</summary>
 
 ### 如何取到一次任务的耗时
 
@@ -72,8 +136,4 @@ go vet ./...
 GOMAXPROCS=4 go test ./tests -run '^$' -bench '^BenchmarkExecutor$' -benchmem -benchtime=250ms -count=7
 ```
 
-## 2. Delivery Plan 与 Graph Builder · 下一阶段
-
-- [ ] 用 JuiceFS 九节点示例定义一份最小交付计划，集中声明目标、数据版本和缓存范围。
-- [ ] 设计从声明生成 `contract.Graph` 的规则，覆盖可选复制、预热和依赖校验，明确运行时才产生的 Pod UID 的来源。
-- [ ] 设计 Graph Builder 时再评估 V4，沿用本次基准作对照。
+</details>
