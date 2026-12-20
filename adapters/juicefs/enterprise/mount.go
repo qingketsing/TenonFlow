@@ -29,6 +29,20 @@ type MountRequest struct {
 	Target           MountTarget `json:"target"`
 }
 
+func (r MountRequest) validate() error {
+	target := r.Target
+	for _, field := range []string{r.Filesystem, r.StorageClassName, target.ClusterRef,
+		target.NodeName, target.Namespace, target.PodName, target.ContainerName, target.PVCName} {
+		if strings.TrimSpace(field) == "" {
+			return errors.New("需要 filesystem、storageClassName 及完整的消费端 target")
+		}
+	}
+	if !path.IsAbs(target.MountPath) || path.Clean(target.MountPath) != target.MountPath {
+		return errors.New("mountPath 需要规范的容器内绝对路径")
+	}
+	return nil
+}
+
 // MountEvidence 由接入方根据实际挂载填写。PodUID 标识完成检查的 Pod 实例。
 type MountEvidence struct {
 	Observed MountRequest `json:"observed"`
@@ -47,15 +61,8 @@ func mountHandler(m Mounter) contract.Handler {
 		if err := decoder.Decode(&req); err != nil {
 			return nil, fmt.Errorf("解析挂载声明: %w", err)
 		}
-		target := req.Target
-		for _, field := range []string{req.Filesystem, req.StorageClassName, target.ClusterRef,
-			target.NodeName, target.Namespace, target.PodName, target.ContainerName, target.PVCName} {
-			if strings.TrimSpace(field) == "" {
-				return nil, errors.New("需要 filesystem、storageClassName 及完整的消费端 target")
-			}
-		}
-		if !path.IsAbs(target.MountPath) || path.Clean(target.MountPath) != target.MountPath {
-			return nil, errors.New("mountPath 需要规范的容器内绝对路径")
+		if err := req.validate(); err != nil {
+			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err

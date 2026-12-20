@@ -5,12 +5,19 @@ import (
 	"context"
 	"errors"
 
+	"example.com/inference-orchestrator/adapters/internal/taskjson"
 	"example.com/inference-orchestrator/contract"
 )
 
 const (
-	FilesystemTask = "juicefs.filesystem.ensure"
-	MountTask      = "juicefs.enterprise.mount.ensure"
+	FilesystemTask   = "juicefs.filesystem.ensure"
+	MountTask        = "juicefs.enterprise.mount.ensure"
+	ConnectivityTask = "juicefs.enterprise.network.connectivity"
+	BandwidthTask    = "juicefs.enterprise.network.bandwidth"
+	GroupsCopyTask   = "juicefs.enterprise.groups-copy.publish"
+	WarmupTask       = "juicefs.enterprise.cache.warmup"
+	SmallFilesTask   = "juicefs.enterprise.readback.small-files"
+	LargeFileTask    = "juicefs.enterprise.readback.large-file"
 )
 
 // Console 由接入方绑定到指定控制台和租户，使用内部凭据，返回脱敏错误。
@@ -43,4 +50,47 @@ func RegisterMount(r contract.Registrar, m Mounter) error {
 		return errors.New("注册挂载任务需要 Registrar 和 Mounter")
 	}
 	return r.Register(MountTask, mountHandler(m))
+}
+
+// Each registration accepts a bound method from the deployment's existing platform.
+func RegisterConnectivity(r contract.Registrar, probe func(context.Context, ConnectivityRequest) (ConnectivityEvidence, error)) error {
+	return registerChecked(r, ConnectivityTask, probe, (*ConnectivityEvidence).verify)
+}
+
+func RegisterBandwidth(r contract.Registrar, measure func(context.Context, BandwidthRequest) (BandwidthEvidence, error)) error {
+	return registerChecked(r, BandwidthTask, measure, (*BandwidthEvidence).verify)
+}
+
+func RegisterGroupsCopy(r contract.Registrar, publish func(context.Context, GroupsCopyRequest) (GroupsCopyEvidence, error)) error {
+	return registerChecked(r, GroupsCopyTask, publish, (*GroupsCopyEvidence).verify)
+}
+
+func RegisterWarmup(r contract.Registrar, warm func(context.Context, WarmupRequest) (WarmupEvidence, error)) error {
+	return registerChecked(r, WarmupTask, warm, (*WarmupEvidence).verify)
+}
+
+func RegisterSmallFiles(r contract.Registrar, read func(context.Context, SmallFilesRequest) (SmallFilesEvidence, error)) error {
+	return registerChecked(r, SmallFilesTask, read, (*SmallFilesEvidence).verify)
+}
+
+func RegisterLargeFile(r contract.Registrar, read func(context.Context, LargeFileRequest) (LargeFileEvidence, error)) error {
+	return registerChecked(r, LargeFileTask, read, (*LargeFileEvidence).verify)
+}
+
+func registerChecked[R interface{ validate() error }, E any](r contract.Registrar, kind string,
+	run func(context.Context, R) (E, error), verify func(*E, R) error) error {
+	if r == nil || run == nil {
+		return errors.New("注册数据就绪任务需要 Registrar 和平台执行方法")
+	}
+	return r.Register(kind, taskjson.Handler(func(ctx context.Context, req R) (E, error) {
+		if err := req.validate(); err != nil {
+			var zero E
+			return zero, err
+		}
+		result, err := run(ctx, req)
+		if err == nil {
+			err = verify(&result, req)
+		}
+		return result, err
+	}))
 }

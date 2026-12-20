@@ -1,0 +1,218 @@
+{
+  "nodes": [
+    {
+      "id": "mount",
+      "task": "juicefs.enterprise.mount.ensure",
+      "input": {
+        "filesystem": "groups-east",
+        "storageClassName": "demo-juicefs-ee",
+        "target": {
+          "clusterRef": "east",
+          "nodeName": "worker-a",
+          "namespace": "inference",
+          "podName": "groups-consumer",
+          "containerName": "runtime",
+          "pvcName": "groups",
+          "mountPath": "/groups"
+        }
+      }
+    },
+    {
+      "id": "connect",
+      "task": "juicefs.enterprise.network.connectivity",
+      "input": {
+        "route": {
+          "runnerRef": "demo-copy-worker",
+          "sourceRef": "west/groups/probe",
+          "destinationRef": "east/groups/probe",
+          "probeRef": "groups-io-probe-v1"
+        },
+        "destinationAccess": "write-read"
+      }
+    },
+    {
+      "id": "bandwidth",
+      "task": "juicefs.enterprise.network.bandwidth",
+      "needs": [
+        "connect"
+      ],
+      "input": {
+        "route": {
+          "runnerRef": "demo-copy-worker",
+          "sourceRef": "west/groups/probe",
+          "destinationRef": "east/groups/probe",
+          "probeRef": "groups-io-probe-v1"
+        },
+        "method": "object-transfer",
+        "probeBytes": 16777216
+      }
+    },
+    {
+      "id": "publish",
+      "task": "juicefs.enterprise.groups-copy.publish",
+      "needs": [
+        "bandwidth"
+      ],
+      "input": {
+        "sourceRef": "west/groups/probe",
+        "data": {
+          "destinationRef": "east/groups/probe",
+          "manifestRef": "groups-fixture-v1"
+        }
+      }
+    },
+    {
+      "id": "small-published",
+      "task": "juicefs.enterprise.readback.small-files",
+      "needs": [
+        "mount",
+        "publish"
+      ],
+      "input": {
+        "scope": {
+          "data": {
+            "destinationRef": "east/groups/probe",
+            "manifestRef": "groups-fixture-v1"
+          },
+          "mount": {
+            "filesystem": "groups-east",
+            "storageClassName": "demo-juicefs-ee",
+            "target": {
+              "clusterRef": "east",
+              "nodeName": "worker-a",
+              "namespace": "inference",
+              "podName": "groups-consumer",
+              "containerName": "runtime",
+              "pvcName": "groups",
+              "mountPath": "/groups"
+            }
+          },
+          "podUID": "demo-consumer-uid",
+          "mode": "published"
+        },
+        "directory": "tiny",
+        "expectedFiles": 1024,
+        "expectedLinks": 1
+      }
+    },
+    {
+      "id": "large-published",
+      "task": "juicefs.enterprise.readback.large-file",
+      "needs": [
+        "mount",
+        "publish"
+      ],
+      "input": {
+        "scope": {
+          "data": {
+            "destinationRef": "east/groups/probe",
+            "manifestRef": "groups-fixture-v1"
+          },
+          "mount": {
+            "filesystem": "groups-east",
+            "storageClassName": "demo-juicefs-ee",
+            "target": {
+              "clusterRef": "east",
+              "nodeName": "worker-a",
+              "namespace": "inference",
+              "podName": "groups-consumer",
+              "containerName": "runtime",
+              "pvcName": "groups",
+              "mountPath": "/groups"
+            }
+          },
+          "podUID": "demo-consumer-uid",
+          "mode": "published"
+        },
+        "path": "weights/probe.bin",
+        "sizeBytes": 67108864,
+        "sha256": "81df605922dfa8d633484470ebec471899e3d144940b32e7b89b9f8e6df117c6"
+      }
+    },
+    {
+      "id": "warmup",
+      "task": "juicefs.enterprise.cache.warmup",
+      "needs": [
+        "small-published",
+        "large-published"
+      ],
+      "input": {
+        "data": {
+          "destinationRef": "east/groups/probe",
+          "manifestRef": "groups-fixture-v1"
+        },
+        "filesystem": "groups-east",
+        "cacheRef": "east/groups-cache-a",
+        "requiredBytes": 71303168
+      }
+    },
+    {
+      "id": "small-warm",
+      "task": "juicefs.enterprise.readback.small-files",
+      "needs": [
+        "warmup"
+      ],
+      "input": {
+        "scope": {
+          "data": {
+            "destinationRef": "east/groups/probe",
+            "manifestRef": "groups-fixture-v1"
+          },
+          "mount": {
+            "filesystem": "groups-east",
+            "storageClassName": "demo-juicefs-ee",
+            "target": {
+              "clusterRef": "east",
+              "nodeName": "worker-a",
+              "namespace": "inference",
+              "podName": "groups-consumer",
+              "containerName": "runtime",
+              "pvcName": "groups",
+              "mountPath": "/groups"
+            }
+          },
+          "podUID": "demo-consumer-uid",
+          "mode": "warm",
+          "cacheRef": "east/groups-cache-a"
+        },
+        "directory": "tiny",
+        "expectedFiles": 1024,
+        "expectedLinks": 1
+      }
+    },
+    {
+      "id": "large-warm",
+      "task": "juicefs.enterprise.readback.large-file",
+      "needs": [
+        "warmup"
+      ],
+      "input": {
+        "scope": {
+          "data": {
+            "destinationRef": "east/groups/probe",
+            "manifestRef": "groups-fixture-v1"
+          },
+          "mount": {
+            "filesystem": "groups-east",
+            "storageClassName": "demo-juicefs-ee",
+            "target": {
+              "clusterRef": "east",
+              "nodeName": "worker-a",
+              "namespace": "inference",
+              "podName": "groups-consumer",
+              "containerName": "runtime",
+              "pvcName": "groups",
+              "mountPath": "/groups"
+            }
+          },
+          "podUID": "demo-consumer-uid",
+          "mode": "warm",
+          "cacheRef": "east/groups-cache-a"
+        },
+        "path": "weights/probe.bin",
+        "sizeBytes": 67108864,
+        "sha256": "81df605922dfa8d633484470ebec471899e3d144940b32e7b89b9f8e6df117c6"
+      }
+    }
+  ]
+}
