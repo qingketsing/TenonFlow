@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"example.com/inference-orchestrator/contract"
 )
@@ -14,11 +15,12 @@ type completion struct {
 	id     string
 	output json.RawMessage
 	err    error
+	timing contract.NodeTiming
 }
 
 var errNoTaskReturn = errors.New("任务 goroutine 已退出，未返回结果")
 
-func (t boundTask) invoke(ctx context.Context, done chan<- completion, release func()) {
+func (t boundTask) invoke(ctx context.Context, done chan<- completion, release func(), epoch time.Time) {
 	event := completion{id: t.node.ID, err: errNoTaskReturn}
 	defer func() {
 		if cause := recover(); cause != nil {
@@ -33,6 +35,12 @@ func (t boundTask) invoke(ctx context.Context, done chan<- completion, release f
 		event.err = err
 		return
 	}
+	// 后注册的 defer 先执行，归还名额和发送完成事件的等待不会算入 Handler 耗时。
+	defer func() {
+		event.timing.EndOffset = time.Since(epoch)
+	}()
+	event.timing.Ran = true
+	event.timing.StartOffset = time.Since(epoch)
 	event.output, event.err = t.handler(ctx, t.node.Input)
 }
 
@@ -45,13 +53,8 @@ func Run(ctx context.Context, g contract.Graph, handlers map[string]contract.Han
 	if err != nil {
 		return nil, err
 	}
+	epoch := time.Now()
 	s := runState{plan: p, report: make(contract.Report, len(p.tasks))}
-	for id := range p.tasks {
-		s.report[id] = contract.NodeResult{Status: contract.Waiting}
-	}
-	for _, id := range p.ready {
-		s.report[id] = contract.NodeResult{Status: contract.Ready}
-	}
 
 	// 策略模式使用无缓冲的事件通道，避免按整张图的宽度预分配空间。
 	done := make(chan completion, min(limit, len(p.tasks)))
@@ -79,9 +82,8 @@ func Run(ctx context.Context, g contract.Graph, handlers map[string]contract.Han
 					continue
 				}
 			}
-			s.report[id] = contract.NodeResult{Status: contract.Running}
 			running++
-			go task.invoke(ctx, done, release)
+			go task.invoke(ctx, done, release, epoch)
 		}
 		if len(waiting) == 0 || ctx.Err() != nil {
 			changed = nil
@@ -102,8 +104,9 @@ func Run(ctx context.Context, g contract.Graph, handlers map[string]contract.Han
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		for id, result := range s.report {
-			if result.Status == contract.Waiting || result.Status == contract.Ready {
+		// 已派发的任务都已收尾，剩下的是尚未派发且未被阻塞的节点。
+		for id := range p.tasks {
+			if _, finished := s.report[id]; !finished {
 				s.report[id] = contract.NodeResult{Status: contract.Canceled, Err: err}
 			}
 		}
@@ -115,24 +118,24 @@ func Run(ctx context.Context, g contract.Graph, handlers map[string]contract.Han
 // 只有 Run 的调度 goroutine 修改这些字段。
 type runState struct {
 	*plan
-	report   contract.Report
+	report   contract.Report // 只写终态。已有记录的节点不会再次就绪或被覆盖。
 	failures []error
 }
 
 func (s *runState) finish(event completion, cancelErr error) {
 	if event.err != nil {
 		if cancelErr != nil && errors.Is(event.err, cancelErr) {
-			s.report[event.id] = contract.NodeResult{Status: contract.Canceled, Err: event.err}
+			s.report[event.id] = contract.NodeResult{Status: contract.Canceled, Err: event.err, Timing: event.timing}
 			return
 		}
-		s.report[event.id] = contract.NodeResult{Status: contract.Failed, Err: event.err}
+		s.report[event.id] = contract.NodeResult{Status: contract.Failed, Err: event.err, Timing: event.timing}
 		s.failures = append(s.failures, fmt.Errorf("节点 %q: %w", event.id, event.err))
 		if cancelErr == nil {
 			s.blockDescendants(event.id)
 		}
 		return
 	}
-	s.report[event.id] = contract.NodeResult{Status: contract.Succeeded, Output: event.output}
+	s.report[event.id] = contract.NodeResult{Status: contract.Succeeded, Output: event.output, Timing: event.timing}
 	if cancelErr == nil {
 		s.releaseChildren(event.id)
 	}
@@ -140,12 +143,11 @@ func (s *runState) finish(event completion, cancelErr error) {
 
 func (s *runState) releaseChildren(id string) {
 	for _, child := range s.children[id] {
-		if s.report[child].Status != contract.Waiting {
+		if _, finished := s.report[child]; finished {
 			continue
 		}
 		s.remaining[child]--
 		if s.remaining[child] == 0 {
-			s.report[child] = contract.NodeResult{Status: contract.Ready}
 			s.ready = append(s.ready, child)
 		}
 	}
@@ -156,7 +158,7 @@ func (s *runState) blockDescendants(id string) {
 	for head := 0; head < len(queue); head++ {
 		parent := queue[head]
 		for _, child := range s.children[parent] {
-			if s.report[child].Status == contract.Waiting {
+			if _, finished := s.report[child]; !finished {
 				s.report[child] = contract.NodeResult{Status: contract.Blocked, BlockedBy: parent}
 				queue = append(queue, child)
 			}

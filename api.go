@@ -20,6 +20,7 @@ type (
 	Graph             = contract.Graph
 	Node              = contract.Node
 	Status            = contract.Status
+	NodeTiming        = contract.NodeTiming
 	NodeResult        = contract.NodeResult
 	Report            = contract.Report
 	ConcurrencyPolicy = contract.ConcurrencyPolicy

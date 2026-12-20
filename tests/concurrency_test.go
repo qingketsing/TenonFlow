@@ -152,6 +152,69 @@ func TestSharedPolicyAcrossRuns(t *testing.T) {
 	if firstErr := <-first; firstErr != nil || err != nil || second["B"].Status != task.Succeeded {
 		t.Fatalf("first=%v second=%v report=%v", firstErr, err, second)
 	}
+	checkTiming(t, second["B"], true)
+}
+
+func TestTimingAfterRepeatedAdmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	budget := &userBudget{free: make(map[string]int), changed: make(chan struct{})}
+	tries := 0
+	var admitted time.Time
+	b := &observingBudget{userBudget: budget, onTry: func(n task.Node, release func()) {
+		tries++
+		switch tries {
+		case 1:
+			budget.addSlot("unrelated") // 唤醒一次，但仍然没有本任务的名额。
+		case 2:
+			budget.addSlot(n.Task)
+		}
+		if release != nil {
+			admitted = time.Now()
+		}
+	}}
+	var calls atomic.Int32
+	var registry task.Registry
+	if err := registry.Register("test", func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		calls.Add(1)
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := task.NewExecutorWithPolicy(&registry, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := e.Run(ctx, task.Graph{Nodes: []task.Node{testNode("A")}})
+	elapsed := time.Since(admitted)
+	if err != nil || tries != 3 || calls.Load() != 1 || report["A"].Status != task.Succeeded {
+		t.Fatalf("tries=%d calls=%d report=%+v err=%v", tries, calls.Load(), report, err)
+	}
+	checkTiming(t, report["A"], true)
+	if m := report["A"].Timing; m.EndOffset-m.StartOffset > elapsed {
+		t.Fatalf("计时包含准入前的等待: %+v, 获准后用时 %v", m, elapsed)
+	}
+}
+
+func TestAdmissionFailureHasNoTiming(t *testing.T) {
+	var registry task.Registry
+	if err := registry.Register("test", func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		t.Error("策略未放行却执行了 Handler")
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 无名额且缺少唤醒通道，执行器应在派发前报告策略错误。
+	e, err := task.NewExecutorWithPolicy(&registry, &userBudget{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := e.Run(context.Background(), task.Graph{Nodes: []task.Node{testNode("A"), testNode("B", "A")}})
+	if err == nil || report["A"].Status != task.Failed || report["B"].Status != task.Blocked || report["B"].BlockedBy != "A" {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	checkTiming(t, report["A"], false)
+	checkTiming(t, report["B"], false)
 }
 
 func TestPolicyReturnsSlotsOnAbnormalExit(t *testing.T) {
@@ -185,6 +248,7 @@ func TestPolicyReturnsSlotsOnAbnormalExit(t *testing.T) {
 		if report[n.ID].Status != task.Failed {
 			t.Fatalf("%s: %+v", n.ID, report[n.ID])
 		}
+		checkTiming(t, report[n.ID], true)
 	}
 }
 
@@ -212,5 +276,6 @@ func TestPolicyCancelDuringAdmission(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || report["A"].Status != task.Canceled || b.free["test"] != slots {
 			t.Fatalf("slots=%v report=%v err=%v", b.free, report, err)
 		}
+		checkTiming(t, report["A"], false)
 	}
 }

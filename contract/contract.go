@@ -4,6 +4,7 @@ package contract
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 // Handler 执行一次任务。调用方传入该任务约定的 JSON 参数。
@@ -53,11 +54,22 @@ const (
 	Canceled  Status = "canceled"
 )
 
+// NodeTiming 记录 Handler 相对本次 Run 完成图校验后的起止偏移。
+// Ran 为 true 时，EndOffset - StartOffset 是调用耗时，包含 Handler 自己的清理。
+// 未进入 Handler 的节点保留零值。
+type NodeTiming struct {
+	StartOffset time.Duration
+	EndOffset   time.Duration
+	Ran         bool
+}
+
 type NodeResult struct {
 	Status    Status
 	Output    json.RawMessage
 	Err       error
 	BlockedBy string // 直接阻塞该节点的前置 ID
+	Timing    NodeTiming
 }
 
+// Report 按节点 ID 保存本次运行的终态。
 type Report map[string]NodeResult

@@ -31,6 +31,20 @@ func testNode(id string, parents ...string) task.Node {
 	return task.Node{ID: id, Task: "test", Input: json.RawMessage(fmt.Sprintf("%q", id)), Needs: parents}
 }
 
+func checkTiming(t *testing.T, result task.NodeResult, ran bool) {
+	t.Helper()
+	m := result.Timing
+	if !ran {
+		if m != (task.NodeTiming{}) {
+			t.Fatalf("未调用 Handler 却有计时记录: %+v", result)
+		}
+		return
+	}
+	if !m.Ran || m.StartOffset < 0 || m.EndOffset < m.StartOffset {
+		t.Fatalf("Handler 计时无效: %+v", result)
+	}
+}
+
 func TestReadyBranchRunsWhileSiblingWaits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -80,6 +94,12 @@ func TestReadyBranchRunsWhileSiblingWaits(t *testing.T) {
 	for _, n := range graph.Nodes {
 		if result := report[n.ID]; result.Status != task.Succeeded || string(result.Output) != string(n.Input) {
 			t.Fatalf("%s: %+v", n.ID, result)
+		}
+		checkTiming(t, report[n.ID], true)
+		for _, parent := range n.Needs {
+			if report[n.ID].Timing.StartOffset < report[parent].Timing.EndOffset {
+				t.Fatalf("%s started before %s finished", n.ID, parent)
+			}
 		}
 	}
 }
@@ -148,11 +168,17 @@ func TestNodesOwnTheirInputsAcrossRuns(t *testing.T) {
 	for _, name := range []string{"first run", "second run"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			start := time.Now()
 			report, err := e.Run(context.Background(), graph)
+			elapsed := time.Since(start)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, n := range graph.Nodes {
+				checkTiming(t, report[n.ID], true)
+				if report[n.ID].Timing.EndOffset > elapsed {
+					t.Fatalf("timing outside this run: %+v > %v", report[n.ID].Timing, elapsed)
+				}
 				if string(report[n.ID].Output) != `"y"` || string(n.Input) != `"x"` {
 					t.Fatalf("%s 输入=%s 输出=%s", n.ID, n.Input, report[n.ID].Output)
 				}
@@ -185,6 +211,9 @@ func TestFailureBlocksOnlyDescendants(t *testing.T) {
 		report["E"].Status != task.Blocked || report["E"].BlockedBy != "D" {
 		t.Fatalf("err=%v, report=%+v", err, report)
 	}
+	for _, n := range graph.Nodes {
+		checkTiming(t, report[n.ID], n.ID != "D" && n.ID != "E")
+	}
 }
 
 func TestCancelAndLimit(t *testing.T) {
@@ -210,5 +239,41 @@ func TestCancelAndLimit(t *testing.T) {
 		if r := report[n.ID]; r.Status != task.Canceled || !errors.Is(r.Err, context.Canceled) {
 			t.Fatalf("%s: %+v", n.ID, r)
 		}
+		checkTiming(t, report[n.ID], n.ID == "A" || n.ID == "B")
+	}
+}
+
+func TestCancelPreservesTerminalResults(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failure := errors.New("failed")
+	e := testExecutor(t, 1, func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		switch string(in) {
+		case `"fail"`:
+			return nil, failure
+		case `"cancel"`:
+			cancel()
+			return nil, ctx.Err()
+		}
+		return in, nil
+	})
+	graph := task.Graph{Nodes: []task.Node{
+		testNode("ok"), testNode("fail"), testNode("cancel"), testNode("queued"),
+		testNode("blocked", "fail"), testNode("pending", "queued"),
+	}}
+	report, err := e.Run(ctx, graph)
+	if !errors.Is(err, failure) || !errors.Is(err, context.Canceled) || len(report) != len(graph.Nodes) ||
+		report["ok"].Status != task.Succeeded || string(report["ok"].Output) != `"ok"` ||
+		report["fail"].Status != task.Failed || !errors.Is(report["fail"].Err, failure) ||
+		report["blocked"].Status != task.Blocked || report["blocked"].BlockedBy != "fail" {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	for _, id := range []string{"cancel", "queued", "pending"} {
+		if r := report[id]; r.Status != task.Canceled || !errors.Is(r.Err, context.Canceled) {
+			t.Fatalf("%s: %+v", id, r)
+		}
+	}
+	for _, n := range graph.Nodes {
+		checkTiming(t, report[n.ID], n.ID == "ok" || n.ID == "fail" || n.ID == "cancel")
 	}
 }
